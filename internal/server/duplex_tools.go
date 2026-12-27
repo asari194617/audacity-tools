@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 
 	"github.com/asari194617/audacity-tools/internal/audio"
+	"github.com/asari194617/audacity-tools/internal/jobs"
 	"github.com/asari194617/audacity-tools/internal/recording"
 	"github.com/asari194617/audacity-tools/internal/transport"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,9 +25,15 @@ func registerDuplexTools(service *mcp.Server, engine *audio.Engine, input record
 	}
 	runner := recording.NewDuplexRunner(engine, input, output)
 	mcp.AddTool(service, &mcp.Tool{
-		Name: "audacity_run_duplex", Description: "Play an ordered sequence of stimulus WAVs through a selected output and record responses from the selected input after per-step settling intervals. Activates the audio input and output. Use only at the user's request. Cancel this call to stop the sequence.",
+		Name: "audacity_run_duplex", Description: "Play an ordered sequence of stimulus WAVs through a selected output and record responses from the selected input after per-step settling intervals. Supply a measurement ledger and stable point and attempt IDs to save and resume verified captures. Activates the audio input and output. Use only at the user's request. Cancel this call to stop the sequence.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &local, OpenWorldHint: &local},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, request recording.DuplexRequest) (*mcp.CallToolResult, recording.DuplexResult, error) {
+		if reducedDetail && request.LedgerDirectory != "" {
+			err := jobs.WithCode(jobs.InvalidBatch, errors.New("ledger_directory requires full-detail mode"))
+			return batchToolResult(recording.DuplexResult{
+				Outcome: jobs.NewOutcome(err), StepCount: len(request.Steps), Steps: []recording.DuplexStepResult{},
+			})
+		}
 		result, _ := runner.Run(ctx, request)
 		if reducedDetail {
 			for index := range result.Steps {

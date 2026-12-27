@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/asari194617/audacity-tools/internal/audio"
 	"github.com/asari194617/audacity-tools/internal/jobs"
+	"github.com/asari194617/audacity-tools/internal/measurements"
 	"github.com/asari194617/audacity-tools/internal/transport"
 )
 
@@ -37,13 +39,16 @@ type TimedSource interface {
 
 type DuplexRequest struct {
 	transport.OutputSettings
-	InputDeviceID string       `json:"input_device_id,omitempty" jsonschema:"CoreAudio input UID. Omit for the default input."`
-	InputChannels []int        `json:"input_channels,omitempty" jsonschema:"One or two distinct zero-based device channels in response WAV order. Defaults to [0]."`
-	SampleRate    int          `json:"sample_rate_hz,omitempty" jsonschema:"Capture rate, or the selected input's nominal rate when omitted."`
-	Steps         []DuplexStep `json:"steps" jsonschema:"Ordered list of one to 64 stimulus and response steps."`
+	InputDeviceID   string       `json:"input_device_id,omitempty" jsonschema:"CoreAudio input UID. Omit for the default input."`
+	InputChannels   []int        `json:"input_channels,omitempty" jsonschema:"One or two distinct zero-based device channels in response WAV order. Defaults to [0]."`
+	SampleRate      int          `json:"sample_rate_hz,omitempty" jsonschema:"Capture rate, or the selected input's nominal rate when omitted."`
+	LedgerDirectory string       `json:"ledger_directory,omitempty" jsonschema:"Existing measurement ledger directory. Requires read and output access. Omit for ordinary duplex capture."`
+	Steps           []DuplexStep `json:"steps" jsonschema:"Ordered list of one to 64 stimulus and response steps."`
 }
 
 type DuplexStep struct {
+	MeasurementID   string  `json:"measurement_id,omitempty" jsonschema:"Planned point ID when using a ledger."`
+	AttemptID       string  `json:"attempt_id,omitempty" jsonschema:"Stable attempt ID within the point. Reuse on retry or use a new ID for a retake."`
 	Stimulus        string  `json:"stimulus" jsonschema:"Path to a mono or stereo stimulus WAV that covers settling plus capture."`
 	SettlingSeconds float64 `json:"settling_seconds,omitempty" jsonschema:"Seconds between scheduled playback onset and the capture window. Defaults to zero."`
 	CaptureSeconds  float64 `json:"capture_seconds" jsonschema:"Duration of steady-state capture in seconds, rounded to the nearest input frame."`
@@ -61,25 +66,34 @@ type StepTiming struct {
 
 type DuplexStepResult struct {
 	jobs.Outcome
-	Index          int         `json:"index"`
-	Output         string      `json:"output,omitempty"`
-	Published      bool        `json:"published,omitempty"`
-	CapturedFrames int64       `json:"captured_frames"`
-	StartFrame     *int64      `json:"start_frame,omitempty"`
-	EndFrame       *int64      `json:"end_frame,omitempty"`
-	Timing         *StepTiming `json:"timing,omitempty"`
+	Index          int                  `json:"index"`
+	Output         string               `json:"output,omitempty"`
+	Published      bool                 `json:"published,omitempty"`
+	CapturedFrames int64                `json:"captured_frames"`
+	StartFrame     *int64               `json:"start_frame,omitempty"`
+	EndFrame       *int64               `json:"end_frame,omitempty"`
+	Timing         *StepTiming          `json:"timing,omitempty"`
+	MeasurementID  string               `json:"measurement_id,omitempty"`
+	AttemptID      string               `json:"attempt_id,omitempty"`
+	LedgerWAV      string               `json:"ledger_wav,omitempty" jsonschema:"Published response filename relative to the ledger directory."`
+	Replayed       bool                 `json:"replayed,omitempty" jsonschema:"The response was loaded from an existing ledger attempt."`
+	Verification   *CaptureVerification `json:"verification,omitempty"`
+}
+
+type DuplexSelection struct {
+	InputDeviceID  string `json:"input_device_id,omitempty"`
+	OutputDeviceID string `json:"output_device_id,omitempty"`
+	InputChannels  []int  `json:"input_channels,omitempty"`
+	OutputChannels []int  `json:"output_channels,omitempty"`
+	SampleRate     int    `json:"sample_rate_hz,omitempty"`
 }
 
 type DuplexResult struct {
 	jobs.Outcome
-	InputDeviceID  string             `json:"input_device_id,omitempty"`
-	OutputDeviceID string             `json:"output_device_id,omitempty"`
-	InputChannels  []int              `json:"input_channels,omitempty"`
-	OutputChannels []int              `json:"output_channels,omitempty"`
-	SampleRate     int                `json:"sample_rate_hz,omitempty"`
-	StepCount      int                `json:"step_count"`
-	StoppedAt      *int               `json:"stopped_at,omitempty"`
-	Steps          []DuplexStepResult `json:"steps"`
+	DuplexSelection
+	StepCount int                `json:"step_count"`
+	StoppedAt *int               `json:"stopped_at,omitempty"`
+	Steps     []DuplexStepResult `json:"steps"`
 }
 
 type DuplexRunner struct {
@@ -105,22 +119,65 @@ func (r *DuplexRunner) Run(ctx context.Context, request DuplexRequest) (DuplexRe
 	if len(request.Steps) == 0 || len(request.Steps) > MaxDuplexSteps {
 		return duplexFailure(result, jobs.WithCode(jobs.InvalidBatch, fmt.Errorf("steps must contain between one and %d entries", MaxDuplexSteps)))
 	}
-	device, rate, channels, err := resolveInput(r.input.Discover(), Settings{
-		DeviceID: request.InputDeviceID, SampleRate: request.SampleRate, Channels: request.InputChannels,
-	})
-	if err != nil {
-		return duplexFailure(result, err)
+	var run *measurements.CaptureRun
+	captures := make([]preparedCapture, len(request.Steps))
+	selection := request.selection()
+	if request.LedgerDirectory != "" {
+		ledger := measurements.Ledger{Policy: r.engine.FilesystemPolicy()}
+		var err error
+		run, err = ledger.OpenCaptureRun(ctx, request.LedgerDirectory)
+		if err != nil {
+			return duplexFailure(result, err)
+		}
+		defer run.Close()
+		var previous *DuplexSelection
+		captures, previous, err = prepareDuplexCaptures(ctx, run, request)
+		if err != nil {
+			return duplexFailure(result, invalidDuplexRequest(err))
+		}
+		if previous != nil {
+			selection = *previous
+			result.DuplexSelection = selection
+		}
+	} else {
+		for _, step := range request.Steps {
+			if step.MeasurementID != "" || step.AttemptID != "" {
+				return duplexFailure(result, invalidDuplexRequest(errors.New("measurement_id and attempt_id require ledger_directory")))
+			}
+		}
 	}
-	// Resolve defaults once. Opening each step by UID keeps both devices fixed
-	// for the whole sequence, even if the system default changes.
-	outDevice, err := transport.ResolveOutput(r.output.Discover(), request.OutputDeviceID)
-	if err != nil {
-		return duplexFailure(result, err)
+
+	var inputDevice Device
+	var outputDevice transport.OutputDevice
+	if run == nil {
+		// Preserve the ordinary duplex response on device discovery failure.
+		var err error
+		selection, inputDevice, outputDevice, err = r.resolveSelection(selection)
+		if err != nil {
+			return duplexFailure(result, err)
+		}
+		result.DuplexSelection = selection
 	}
-	result.InputDeviceID, result.OutputDeviceID = device.ID, outDevice.ID
-	result.InputChannels, result.OutputChannels, result.SampleRate = channels, request.OutputChannels, rate
 	for index, step := range request.Steps {
-		stepResult, err := r.runStep(ctx, step, device, outDevice, rate, channels, request.OutputChannels)
+		capture := captures[index]
+		stepResult := DuplexStepResult{Output: step.Output, MeasurementID: step.MeasurementID, AttemptID: step.AttemptID}
+		err := ctx.Err()
+		if err == nil {
+			switch {
+			case capture.previous != nil:
+				stepResult = *capture.previous
+			default:
+				if inputDevice.ID == "" {
+					selection, inputDevice, outputDevice, err = r.resolveSelection(selection)
+					if err == nil {
+						result.DuplexSelection = selection
+					}
+				}
+				if err == nil {
+					stepResult, err = r.runStep(ctx, step, inputDevice, outputDevice, selection, run, capture.slot)
+				}
+			}
+		}
 		stepResult.Index, stepResult.Outcome = index, jobs.NewOutcome(err)
 		result.Steps = append(result.Steps, stepResult)
 		if err != nil {
@@ -134,16 +191,17 @@ func (r *DuplexRunner) Run(ctx context.Context, request DuplexRequest) (DuplexRe
 
 func duplexFailure(result DuplexResult, err error) (DuplexResult, error) {
 	result.Outcome = jobs.NewOutcome(err)
-	if len(result.Steps) > 1 {
+	if len(result.Steps) > 1 || (len(result.Steps) == 1 && result.Steps[0].Published && result.Steps[0].LedgerWAV != "") {
 		result.Status = jobs.Partial
 	}
 	return result, err
 }
 
 func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Device, output transport.OutputDevice,
-	rate int, inputChannels, outputChannels []int) (result DuplexStepResult, err error) {
+	selection DuplexSelection, run *measurements.CaptureRun, slot measurements.CaptureSlot) (result DuplexStepResult, err error) {
+	rate, inputChannels, outputChannels := selection.SampleRate, selection.InputChannels, selection.OutputChannels
 	origin := time.Now()
-	result.Output = step.Output
+	result.Output, result.MeasurementID, result.AttemptID = step.Output, step.MeasurementID, step.AttemptID
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -152,8 +210,19 @@ func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Devic
 		return result, jobs.WithCode(jobs.InvalidJob, fmt.Errorf("settling_seconds must be in [0, %d] and capture_seconds in (0, %d]", MaxSettlingSeconds, MaxDurationSeconds))
 	}
 	frames := int64(math.Round(step.CaptureSeconds * float64(rate)))
-	if frames < 1 || (step.Output != "" && frames*int64(2*len(inputChannels)) > MaxPCMBytes) {
-		return result, jobs.WithCode(jobs.InvalidJob, errors.New("capture must contain at least one frame and response PCM must fit in 128 MiB"))
+	if frames < 1 {
+		return result, jobs.WithCode(jobs.InvalidJob, errors.New("capture must contain at least one frame"))
+	}
+	var pcmBytes int
+	if step.Output != "" || run != nil {
+		overflow, size := bits.Mul64(uint64(frames), uint64(2*len(inputChannels)))
+		if overflow != 0 || size > MaxPCMBytes {
+			return result, jobs.WithCode(jobs.InvalidJob, errors.New("response PCM must fit in 128 MiB"))
+		}
+		pcmBytes = int(size)
+	}
+	if run != nil && (frames < 2 || slot.TargetFrequencyHz > float64(rate)/2) {
+		return result, jobs.WithCode(jobs.InvalidJob, errors.New("ledger verification requires at least two frames and a target frequency at or below capture Nyquist"))
 	}
 	if !strings.EqualFold(filepath.Ext(step.Stimulus), ".wav") {
 		return result, jobs.WithCode(jobs.InvalidJob, errors.New("stimulus must be a WAV path"))
@@ -187,7 +256,7 @@ func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Devic
 			player.Close()
 		}
 	}()
-	window := newCaptureWindow(input.InputChannels, inputChannels, rate, frames, destination == nil)
+	window := newCaptureWindow(input.InputChannels, inputChannels, rate, frames, pcmBytes)
 	source, err := r.input.OpenTimed(ctx, input, rate, window.consume, window.fail)
 	if err != nil {
 		return result, err
@@ -252,6 +321,11 @@ func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Devic
 		}
 		result.Published = true
 	}
+	if run != nil {
+		firstCaptured := window.describe(&result, origin)
+		err = storeDuplexCapture(ctx, run, slot, selection, &result, firstCaptured, window.buffer.data)
+		return result, err
+	}
 	return result, nil
 }
 
@@ -305,17 +379,14 @@ type captureWindow struct {
 	timestampGuess bool
 }
 
-func newCaptureWindow(nativeChannels int, channels []int, rate int, frames int64, discardPCM bool) *captureWindow {
-	window := &captureWindow{
+func newCaptureWindow(nativeChannels int, channels []int, rate int, frames int64, pcmBytes int) *captureWindow {
+	return &captureWindow{
 		buffer: captureBuffer{
 			inputChannels: nativeChannels, channels: channels, maxFrames: frames,
-			peak: make([]float64, len(channels)), rms: make([]float64, len(channels)), monitor: discardPCM,
+			peak: make([]float64, len(channels)), rms: make([]float64, len(channels)),
+			monitor: pcmBytes == 0, data: make([]byte, 0, pcmBytes),
 		}, rate: rate, armed: make(chan struct{}), ready: make(chan struct{}), changed: make(chan struct{}, 1),
 	}
-	if !discardPCM {
-		window.buffer.data = make([]byte, 0, int(frames)*2*len(channels))
-	}
-	return window
 }
 
 // Opening native input can wait for the microphone permission prompt.
@@ -406,16 +477,17 @@ func (w *captureWindow) failure() error {
 	return nil
 }
 
-func (w *captureWindow) describe(result *DuplexStepResult, origin time.Time) {
+func (w *captureWindow) describe(result *DuplexStepResult, origin time.Time) time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	result.CapturedFrames = w.buffer.frames
 	if w.buffer.frames == 0 || result.Timing == nil {
-		return
+		return time.Time{}
 	}
 	endFrame := w.firstFrame + w.buffer.frames
 	result.StartFrame, result.EndFrame = &w.firstFrame, &endFrame
 	first, end := w.first.Sub(origin).Seconds(), w.end.Sub(origin).Seconds()
 	result.Timing.FirstCapturedSeconds, result.Timing.CaptureEndSeconds = &first, &end
 	result.Timing.InputTimestampEstimated = w.timestampGuess
+	return w.first
 }

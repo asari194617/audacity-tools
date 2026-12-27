@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/asari194617/audacity-tools/internal/audio"
+	"github.com/asari194617/audacity-tools/internal/recording"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -28,5 +29,13 @@ func registerAnalysisTool(service *mcp.Server, engine *audio.Engine, readonly *m
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input audio.FrequencyRequest) (*mcp.CallToolResult, audio.FrequencyResult, error) {
 		value, err := engine.MeasureFrequencyWAV(ctx, input)
 		return nil, value, err
+	})
+	mcp.AddTool(service, &mcp.Tool{
+		Name:        "audacity_verify_duplex_capture",
+		Description: "Verify a saved response WAV against a completed duplex step. Report frame count, exact-frequency amplitude, clipping count, and whether input timestamps were estimated. Use an absolute WAV path.",
+		Annotations: readonly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, request recording.CaptureVerificationRequest) (*mcp.CallToolResult, recording.CaptureVerification, error) {
+		result, err := recording.VerifyDuplexCapture(ctx, engine, request)
+		return nil, result, err
 	})
 }

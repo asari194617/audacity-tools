@@ -88,8 +88,8 @@ The result includes `step_count` and one entry per attempted step, in order.
 Earlier completed outputs stay on disk. An interrupted step reports any capture
 bounds obtained before it stopped, and its incomplete WAV is discarded. A
 `partial` result means at least one earlier step completed. Resume with a
-manifest containing only the remaining steps, and use new output paths where
-needed.
+manifest containing only the remaining steps when running without a ledger.
+Use new output paths where needed.
 
 Cancel a CLI run with Ctrl-C or cancel the in-flight MCP call. Disconnecting
 an MCP client also releases the active playback and capture, so files from
@@ -97,12 +97,192 @@ completed steps remain available even if the result cannot be delivered. While
 measuring, keep the selected audio devices connected and leave the measurement
 channels dedicated to the sequence.
 
+## Capture into a measurement ledger
+
+Initialize a [measurement ledger](measurement-ledger.md) with a planned
+`measurement_id` and `target_frequency_hz` for each point. Set
+`ledger_directory` in the duplex manifest and supply a `measurement_id`
+and `attempt_id` for each step. The pair must be unique within the manifest.
+For example, with `loopback-250` and `loopback-1000` in the plan:
+
+```json
+{
+  "ledger_directory": "/measurements/ledger",
+  "input_device_id": "measurement-mic-uid",
+  "output_device_id": "wired-output-uid",
+  "output_channels": [2],
+  "steps": [
+    {
+      "measurement_id": "loopback-250",
+      "attempt_id": "capture-1",
+      "stimulus": "/audio/stimulus-250hz.wav",
+      "settling_seconds": 0.25,
+      "capture_seconds": 1
+    },
+    {
+      "measurement_id": "loopback-1000",
+      "attempt_id": "capture-1",
+      "stimulus": "/audio/stimulus-1000hz.wav",
+      "settling_seconds": 0.5,
+      "capture_seconds": 1
+    }
+  ]
+}
+```
+
+Omit each step's `output` in ledger mode. Each completed step returns
+`ledger_wav`, the response filename relative to the ledger directory, and
+`verification`, the WAV metrics and input timestamp estimate flag. The
+ledger uses the point's planned frequency and records any clipping as a
+flagged attempt. Captures with no clipped samples pass this check. Compare
+the amplitude and timing with the fixture's own acceptance criteria.
+
+Retry the same manifest after an interruption or a lost response. A saved
+point and attempt pair returns its original WAV and verification with
+`replayed: true`. The runner starts capture at the first unsaved pair, using
+the resolved devices and input rate of the saved steps when present. Keep
+the original requested routing and step settings on retry. For a deliberate
+retake, use a fresh `attempt_id` for the point and keep its earlier attempts
+available in ledger history. A flagged attempt can also be replayed or
+retaken. The attempted step index and `stopped_at` refer to the manifest
+submitted with the current request.
+
+The MCP tool needs full-detail mode and `--enable-file-output`. With
+configured filesystem roots, grant read access to the stimuli and both
+read and output access to the existing ledger directory.
+
+## Verify a saved response
+
+To verify a response independently, give
+`audacity-cli verify-duplex-capture [MANIFEST.json|-]` or the read-only
+`audacity_verify_duplex_capture` tool the response WAV's `path`, the expected
+`frequency_hz`, and the matching successful published `step` object from the
+duplex result. For example, extract the first step of an ordinary duplex
+result with `jq`:
+
+```sh
+jq '{path: .steps[0].output, frequency_hz: 250, step: .steps[0]}' \
+  duplex-result.json | audacity-cli verify-duplex-capture -
+```
+
+For a ledger response, join the ledger directory and `ledger_wav` for
+`path`. Use an absolute read-scoped path for MCP. The verifier compares
+the WAV frame count with `captured_frames` and `end_frame - start_frame`,
+and copies `input_timestamp_estimated` from the step's input timing.
+
+The WAV must contain at least two frames in one or two channels and at most
+128 MiB of audio data. The output reports the WAV's `frames`, `sample_rate`,
+`channels`, and `clipped_samples` across all frames and channels. Its
+`frequency` field uses the existing [measure-frequency](frequency-measurement.md)
+result shape, with one Hann window over the first 65,536 WAV frames or the
+entire response if shorter. Read the amplitude in `measurements[].windows[0].amplitude`
+for the corresponding WAV channel. The window has its own clip count.
+
 ## Hardware acceptance checks
 
-- With another default device connected, select the wired UID and an explicit
-  channel, and verify that the signal reaches the selected channel.
-- Run at least two steps with different known stimuli on a wired loopback
-  fixture. Confirm the captured responses and the reported steady-state windows.
-- Disconnect the selected output during a later step. Confirm the earlier WAV
-  remains, the current response is unpublished, and audio never switches to the
-  default output.
+Issue [#118](https://github.com/asari194617/audacity-tools/issues/118)
+requires a physical macOS fixture. The status of each check below is
+**Untested** until a tester records the observed result and evidence.
+
+### Set up the fixture
+
+1. Connect a removable wired output interface, a separate loopback input
+   that will stay connected during the disconnect test, and another output
+   device. In System Settings, make the other output the system default.
+   List the device UIDs and retain the results.
+
+   ```sh
+   audacity-cli playback-devices > playback-devices.json
+   audacity-cli record-devices > record-devices.json
+   ```
+
+2. Connect the intended wired output channel to a line input at a level
+   within both devices' operating range. Monitor the chosen output and the
+   default output independently, for example with separate external meters
+   or recorder channels. With the test idle, confirm the monitor on the
+   default output can detect a known low-level signal played through that
+   device, then stop that signal and record its idle level.
+3. Prepare two mono WAVs with known tones, such as 250 Hz and 1,000 Hz.
+   Use the example manifest above with the wired output UID, the zero-based
+   index of the cabled output channel, the loopback input UID and channel,
+   and new response paths. Use a supported input rate such as 48 kHz,
+   distinct settling intervals such as 0.25 and 0.50 seconds, and one
+   second of capture per step. Supply WAVs with extra duration beyond
+   settling plus capture. Record the expected response levels and acceptable
+   timestamp error for the fixture before running the checks.
+
+### Verify routing and a two-step capture
+
+Run the manifest and save its result and exit status.
+
+```sh
+audacity-cli duplex hardware-loopback.json > loopback-result.json
+echo "$?"
+```
+
+- Confirm the wired output receives the two requested stimuli on the
+  selected channel. Record what the independent default-output monitor
+  sees while both tones play.
+- Confirm both steps completed and each response contains the rounded
+  requested capture frames, for example 48,000 for one second at 48 kHz.
+  For each step, check that `end_frame - start_frame`,
+  `captured_frames`, and the WAV's `frames` agree.
+- For each step, check that `capture_target_seconds -
+  playback_start_target_seconds` matches the requested settling interval
+  within the timestamp precision. Compare the measured first capture and
+  end times with the scheduled boundary and expected duration using the
+  fixture's tolerance. Record `input_timestamp_estimated`.
+- Probe and analyze both saved responses, substituting your fixture's
+  paths and frequencies. Compare tone amplitude against the fixture's
+  expected range and check that the intended frequency dominates the
+  other stimulus frequency in each capture. Record the full WAV's clipped
+  sample count.
+
+```sh
+audacity-cli probe response-250hz.wav
+audacity-cli measure-frequency --frequency-hz 250 --frequency-hz 1000 \
+  --channel 0 --frame-count 4096 response-250hz.wav
+audacity-cli analyze response-250hz.wav
+audacity-cli probe response-1000hz.wav
+audacity-cli measure-frequency --frequency-hz 250 --frequency-hz 1000 \
+  --channel 0 --frame-count 4096 response-1000hz.wav
+audacity-cli analyze response-1000hz.wav
+```
+
+### Verify physical output removal
+
+Copy the manifest to `hardware-disconnect.json` and use two new response
+paths. Give step 2 a capture of several seconds and a WAV long enough to
+cover it. Keep the loopback input and default output connected. Start the
+sequence and keep monitoring the default output throughout the run and
+after removal.
+
+```sh
+audacity-cli duplex hardware-disconnect.json > disconnect-result.json
+echo "$?"
+```
+
+Once step 1's WAV exists and the step 2 tone is active on the selected
+channel, physically disconnect the selected output interface from the Mac
+so that its UID disappears. Save a fresh output inventory. Confirm that
+the default-output monitor stays at its idle baseline without the step 2
+tone. Check for a nonzero exit, a `partial` result with `stopped_at` equal to
+`1`, and a step error reporting route loss. Confirm step 1's response can
+still be probed and that no response exists at step 2's requested path.
+
+### Hardware record
+
+| Setup | Recorded value |
+| --- | --- |
+| Date, tester, macOS version and CLI version or commit | |
+| Wired device UID and selected zero-based output channel | |
+| System default output UID and monitor setup | |
+| Loopback input UID, input channel, sample rate and wiring | |
+| Stimulus paths, frequencies, levels and durations | |
+| Expected response levels, timing tolerance and default monitor baseline | |
+
+| Check | Status | Observations and evidence |
+| --- | --- | --- |
+| Selected wired routing | Untested | Selected channel level, default output levels and inventories |
+| Two-step loopback | Untested | For each step, record frame bounds, WAV frames, target and measured times, timestamp estimation, measured amplitudes and clipping. Attach the result JSON and analysis output. |
+| Physical output removal | Untested | Record removal point, exit status, step error, preserved and absent paths, inventory after removal and independent observation of default output. |

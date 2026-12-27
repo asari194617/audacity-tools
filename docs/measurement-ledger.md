@@ -39,7 +39,13 @@ already in the ledger.
 
 ## Record an attempt
 
-Capture a WAV with [headless recording](headless-recording.md) or your own
+[Duplex capture](headless-duplex.md#capture-into-a-measurement-ledger) can
+write directly to this ledger. Supply the existing ledger directory and
+stable point and attempt IDs in the duplex manifest. A completed attempt
+contains the verified response WAV and the capture timing. Replay the same
+manifest to recover saved results and capture the remaining steps.
+
+To add a recording manually, capture a WAV with [headless recording](headless-recording.md) or your own
 instrument. Prepare an attempt document referring to the finished recording.
 `captured_at` is an RFC 3339 timestamp. The tool copies the WAV into the ledger
 and returns its snapshot filename in `wav`. Relative input paths in the CLI
@@ -138,8 +144,10 @@ After an interrupted request, replay the same attempt document and ID. A
 completed request returns its existing attempt, even if its source WAV or
 import files have since moved. A retake uses the same `measurement_id` with a
 new `attempt_id`, leaving earlier WAVs and statuses available in history.
-The WAV snapshot is synced before the attempt entry is published. A sudden
-process stop can leave a snapshot without an attempt entry. The ledger ignores
+The WAV snapshot is synced before the attempt entry is published. Duplex
+stages and verifies the full response before it publishes the snapshot.
+The attempt entry marks completion. A sudden process stop can leave a
+staging file or a snapshot without an attempt entry. The ledger ignores
 these unreferenced files when finding remaining work.
 
 ## MCP
