@@ -117,3 +117,7 @@ cancellation returns an execution error. Bad parameters and out-of-range
 windows return argument errors. The CLI exits with code 2 for an argument
 error and 1 for an execution error. A measurement with quality reasons is a
 successful result.
+
+For a saved [duplex response](headless-duplex.md#verify-a-saved-response),
+the capture verifier pairs this frequency result with the whole WAV's frame
+and clip counts and the estimate flag from the recorded input timing.
