@@ -255,3 +255,19 @@ func TestDuplexRejectsUnavailableDeviceAndUnscopedOutputBeforeCapture(t *testing
 		t.Fatalf("unscoped output %+v: %v", result, err)
 	}
 }
+
+func TestDuplexRejectsOversizedResponseBeforeOpeningAudio(t *testing.T) {
+	fixture := &duplexFixture{t: t}
+	runner := NewDuplexRunner(audio.NewEngine(), duplexInput{fixture}, duplexOutput{fixture})
+	request := duplexRequest("unused.wav", DuplexStep{
+		CaptureSeconds: MaxDurationSeconds,
+		Output:         filepath.Join(t.TempDir(), "oversized.wav"),
+	})
+	request.SampleRate = MaxSampleRate
+	request.InputChannels = []int{0, 1}
+	result, err := runner.Run(t.Context(), request)
+	if err == nil || result.ErrorCode != jobs.InvalidJob || result.Error != "response PCM must fit in 128 MiB" ||
+		len(fixture.events) != 0 {
+		t.Fatalf("oversized response: %+v, %v", result, err)
+	}
+}

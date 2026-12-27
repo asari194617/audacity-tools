@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -209,8 +210,16 @@ func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Devic
 		return result, jobs.WithCode(jobs.InvalidJob, fmt.Errorf("settling_seconds must be in [0, %d] and capture_seconds in (0, %d]", MaxSettlingSeconds, MaxDurationSeconds))
 	}
 	frames := int64(math.Round(step.CaptureSeconds * float64(rate)))
-	if frames < 1 || ((step.Output != "" || run != nil) && frames*int64(2*len(inputChannels)) > MaxPCMBytes) {
-		return result, jobs.WithCode(jobs.InvalidJob, errors.New("capture must contain at least one frame and response PCM must fit in 128 MiB"))
+	if frames < 1 {
+		return result, jobs.WithCode(jobs.InvalidJob, errors.New("capture must contain at least one frame"))
+	}
+	var pcmBytes int
+	if step.Output != "" || run != nil {
+		overflow, size := bits.Mul64(uint64(frames), uint64(2*len(inputChannels)))
+		if overflow != 0 || size > MaxPCMBytes {
+			return result, jobs.WithCode(jobs.InvalidJob, errors.New("response PCM must fit in 128 MiB"))
+		}
+		pcmBytes = int(size)
 	}
 	if run != nil && (frames < 2 || slot.TargetFrequencyHz > float64(rate)/2) {
 		return result, jobs.WithCode(jobs.InvalidJob, errors.New("ledger verification requires at least two frames and a target frequency at or below capture Nyquist"))
@@ -247,7 +256,7 @@ func (r *DuplexRunner) runStep(ctx context.Context, step DuplexStep, input Devic
 			player.Close()
 		}
 	}()
-	window := newCaptureWindow(input.InputChannels, inputChannels, rate, frames, destination == nil && run == nil)
+	window := newCaptureWindow(input.InputChannels, inputChannels, rate, frames, pcmBytes)
 	source, err := r.input.OpenTimed(ctx, input, rate, window.consume, window.fail)
 	if err != nil {
 		return result, err
@@ -370,17 +379,14 @@ type captureWindow struct {
 	timestampGuess bool
 }
 
-func newCaptureWindow(nativeChannels int, channels []int, rate int, frames int64, discardPCM bool) *captureWindow {
-	window := &captureWindow{
+func newCaptureWindow(nativeChannels int, channels []int, rate int, frames int64, pcmBytes int) *captureWindow {
+	return &captureWindow{
 		buffer: captureBuffer{
 			inputChannels: nativeChannels, channels: channels, maxFrames: frames,
-			peak: make([]float64, len(channels)), rms: make([]float64, len(channels)), monitor: discardPCM,
+			peak: make([]float64, len(channels)), rms: make([]float64, len(channels)),
+			monitor: pcmBytes == 0, data: make([]byte, 0, pcmBytes),
 		}, rate: rate, armed: make(chan struct{}), ready: make(chan struct{}), changed: make(chan struct{}, 1),
 	}
-	if !discardPCM {
-		window.buffer.data = make([]byte, 0, int(frames)*2*len(channels))
-	}
-	return window
 }
 
 // Opening native input can wait for the microphone permission prompt.
