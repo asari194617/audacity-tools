@@ -42,6 +42,7 @@ const help = `Usage: audacity-cli COMMAND
   playback-devices                     List native audio output devices
   transport                            Control headless playback over JSON lines
   duplex [MANIFEST.json|-]             Play and capture an ordered stimulus sequence
+  verify-duplex-capture [MANIFEST.json|-]  Check a response WAV against a completed duplex step
   project-licenses                    Print embedded project runtime notices
 
 `
@@ -125,6 +126,8 @@ func (app App) Run(ctx context.Context, args []string, in io.Reader, out, diagno
 		value = (transport.NativeOutput{}).Discover()
 	case "duplex":
 		return app.runDuplex(ctx, args[1:], in, out, diagnostics, recording.Native{}, transport.NativeOutput{})
+	case "verify-duplex-capture":
+		return app.verifyDuplexCapture(ctx, args[1:], in, out, diagnostics)
 	case "transport":
 		return app.runTransport(ctx, args[1:], in, out, diagnostics)
 	case "project-licenses":

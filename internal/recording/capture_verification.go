@@ -10,7 +10,7 @@ import (
 
 type CaptureVerificationRequest struct {
 	Path        string           `json:"path" jsonschema:"Path to the saved response WAV. Use an absolute path for MCP."`
-	FrequencyHz float64          `json:"frequency_hz" jsonschema:"Frequency to check in Hz, from DC through Nyquist."`
+	FrequencyHz *float64         `json:"frequency_hz" jsonschema:"Frequency to check in Hz, from DC through Nyquist."`
 	Step        DuplexStepResult `json:"step" jsonschema:"One successful published step from the duplex result."`
 }
 
@@ -23,7 +23,10 @@ func VerifyDuplexCapture(ctx context.Context, engine *audio.Engine, request Capt
 	if request.Step.Status != jobs.Succeeded || !request.Step.Published {
 		return CaptureVerification{}, jobs.WithCode(jobs.InvalidJob, errors.New("step must be a successful published duplex capture"))
 	}
-	metrics, err := engine.VerifyCapturedWAV(ctx, request.Path, request.FrequencyHz)
+	if request.FrequencyHz == nil {
+		return CaptureVerification{}, jobs.WithCode(jobs.InvalidJob, errors.New("frequency_hz is required"))
+	}
+	metrics, err := engine.VerifyCapturedWAV(ctx, request.Path, *request.FrequencyHz)
 	if err != nil {
 		return CaptureVerification{}, err
 	}

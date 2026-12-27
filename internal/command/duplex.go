@@ -25,3 +25,21 @@ func (app App) runDuplex(ctx context.Context, args []string, in io.Reader, out, 
 	result, _ := recording.NewDuplexRunner(app.Audio, input, output).Run(ctx, request)
 	return writeJSON(out, diagnostics, result, batchExit(result.Status))
 }
+
+func (app App) verifyDuplexCapture(ctx context.Context, args []string, in io.Reader, out, diagnostics io.Writer) int {
+	if len(args) > 1 {
+		return inputError(diagnostics, "verify-duplex-capture accepts one manifest path or stdin")
+	}
+	request, err := loadManifest[recording.CaptureVerificationRequest](ctx, args, in)
+	if ctx.Err() != nil {
+		return executionError(diagnostics, ctx.Err())
+	}
+	if err != nil {
+		if jobs.NewOutcome(err).ErrorCode == jobs.InvalidBatch {
+			return inputError(diagnostics, err.Error())
+		}
+		return executionError(diagnostics, err)
+	}
+	result, err := recording.VerifyDuplexCapture(ctx, app.Audio, request)
+	return inspectionResult(out, diagnostics, result, err)
+}
