@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/asari194617/audacity-tools/internal/audio"
+	"github.com/asari194617/audacity-tools/internal/projects"
 	"github.com/asari194617/audacity-tools/internal/recording"
 	"github.com/asari194617/audacity-tools/internal/transport"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,6 +22,7 @@ type mcpTimedInput struct{ closed chan struct{} }
 func (mcpTimedInput) Discover() recording.Inventory {
 	return recording.Inventory{Available: true, Devices: []recording.Device{{ID: "input", InputChannels: 1, NominalSampleRate: 8000, Default: true}}}
 }
+
 func (b mcpTimedInput) OpenTimed(_ context.Context, _ recording.Device, _ int, consume func([]byte, time.Time, bool), _ func(error)) (recording.TimedSource, error) {
 	consume([]byte{0, 0}, time.Now(), false)
 	return b, nil
@@ -119,4 +121,17 @@ func TestDuplexMCPDiscoveryAndDisconnect(t *testing.T) {
 		}
 		_ = session.Wait()
 	}
+}
+
+func TestDuplexLedgerUnavailableInReducedDetail(t *testing.T) {
+	t.Setenv("AUDACITY_MCP_REDUCED_DETAIL", "1")
+	conn := connect(t, New(audio.NewEngine(), projects.NewEngine(""), true))
+	call := mcp.CallToolParams{
+		Name: "audacity_run_duplex",
+		Arguments: recording.DuplexRequest{
+			LedgerDirectory: t.TempDir(),
+			Steps:           []recording.DuplexStep{{Stimulus: "unused.wav", CaptureSeconds: 1}},
+		},
+	}
+	assertToolCall(t, conn, call, true, "ledger_directory requires full-detail mode")
 }

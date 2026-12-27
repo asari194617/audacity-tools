@@ -51,41 +51,44 @@ func (o *RecordingOutput) Close() {
 // Publish stores interleaved signed little-endian PCM16 samples without
 // replacing an existing destination.
 func (o *RecordingOutput) Publish(ctx context.Context, sampleRate, channels int, data []byte) error {
-	if channels < 1 || channels > 2 || sampleRate < 1 || sampleRate > maxWaveSampleRate ||
-		len(data) == 0 || len(data)%(2*channels) != 0 || uint64(len(data)) > (1<<32)-37 {
-		return errors.New("invalid PCM16 recording")
-	}
-	build := func(w io.Writer) error {
-		var header [44]byte
-		copy(header[:], "RIFF")
-		binary.LittleEndian.PutUint32(header[4:], uint32(36+len(data)))
-		copy(header[8:], "WAVEfmt ")
-		binary.LittleEndian.PutUint32(header[16:], 16)
-		binary.LittleEndian.PutUint16(header[20:], 1)
-		binary.LittleEndian.PutUint16(header[22:], uint16(channels))
-		binary.LittleEndian.PutUint32(header[24:], uint32(sampleRate))
-		binary.LittleEndian.PutUint32(header[28:], uint32(sampleRate*channels*2))
-		binary.LittleEndian.PutUint16(header[32:], uint16(channels*2))
-		binary.LittleEndian.PutUint16(header[34:], 16)
-		copy(header[36:], "data")
-		binary.LittleEndian.PutUint32(header[40:], uint32(len(data)))
-		if _, err := w.Write(header[:]); err != nil {
-			return err
-		}
-		for len(data) > 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			size := min(len(data), 64<<10)
-			if _, err := w.Write(data[:size]); err != nil {
-				return err
-			}
-			data = data[size:]
-		}
-		return nil
-	}
+	build := func(w io.Writer) error { return WriteRecordingWAV(ctx, w, sampleRate, channels, data) }
 	if o.scoped != nil {
 		return publishScopedWAV(ctx, o.scoped, build)
 	}
 	return publishWAV(ctx, o.path, build)
+}
+
+// WriteRecordingWAV encodes a complete PCM16 recording into a staging file.
+func WriteRecordingWAV(ctx context.Context, w io.Writer, sampleRate, channels int, data []byte) error {
+	if channels < 1 || channels > 2 || sampleRate < 1 || sampleRate > maxWaveSampleRate ||
+		len(data) == 0 || len(data)%(2*channels) != 0 || uint64(len(data)) > (1<<32)-37 {
+		return errors.New("invalid PCM16 recording")
+	}
+	var header [44]byte
+	copy(header[:], "RIFF")
+	binary.LittleEndian.PutUint32(header[4:], uint32(36+len(data)))
+	copy(header[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(header[16:], 16)
+	binary.LittleEndian.PutUint16(header[20:], 1)
+	binary.LittleEndian.PutUint16(header[22:], uint16(channels))
+	binary.LittleEndian.PutUint32(header[24:], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(header[28:], uint32(sampleRate*channels*2))
+	binary.LittleEndian.PutUint16(header[32:], uint16(channels*2))
+	binary.LittleEndian.PutUint16(header[34:], 16)
+	copy(header[36:], "data")
+	binary.LittleEndian.PutUint32(header[40:], uint32(len(data)))
+	if _, err := w.Write(header[:]); err != nil {
+		return err
+	}
+	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		size := min(len(data), 64<<10)
+		if _, err := w.Write(data[:size]); err != nil {
+			return err
+		}
+		data = data[size:]
+	}
+	return nil
 }
