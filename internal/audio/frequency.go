@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"slices"
@@ -223,7 +224,7 @@ func (plan frequencyWindowPlan) validateSource(label string, w wave, start int64
 	return nil
 }
 
-func measureFrequencyWindows(ctx context.Context, req FrequencyRequest, plan frequencyWindowPlan, channels []int, signal *os.File, signalWave wave, reference *os.File, referenceWave wave) (FrequencyResult, error) {
+func measureFrequencyWindows(ctx context.Context, req FrequencyRequest, plan frequencyWindowPlan, channels []int, signal io.ReadSeeker, signalWave wave, reference *os.File, referenceWave wave) (FrequencyResult, error) {
 	result := FrequencyResult{
 		FrameCount: plan.frames, HopFrames: plan.hop, Window: plan.window, RemoveMean: req.RemoveMean,
 		Measurements: make([]FrequencyMeasurement, 0, len(channels)*len(req.FrequenciesHz)),
@@ -287,14 +288,17 @@ type frequencyScan struct {
 	removeMean  bool
 }
 
-func (s frequencyScan) read(ctx context.Context, file *os.File, w wave, start int64, levels []FrequencyWindowLevel) error {
+func (s frequencyScan) read(ctx context.Context, file io.ReadSeeker, w wave, start int64, levels []FrequencyWindowLevel) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	frames := len(s.weights)
 	block := s.raw[:frames*w.frameBytes()]
 	samples := s.samples[:frames*w.channels]
-	if _, err := file.ReadAt(block, w.dataOffset+start*int64(w.frameBytes())); err != nil {
+	if _, err := file.Seek(w.dataOffset+start*int64(w.frameBytes()), io.SeekStart); err != nil {
+		return jobs.WithCode(jobs.InputUnreadable, wavReadWriteError(err))
+	}
+	if _, err := io.ReadFull(file, block); err != nil {
 		return jobs.WithCode(jobs.InputUnreadable, wavReadWriteError(err))
 	}
 	if err := decodeSamples(block, samples, w); err != nil {
