@@ -4,6 +4,13 @@ Use English for issues, pull requests, reviews, commit messages,
 documentation, and other project communication. Follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
+## AI assistance
+
+Use AI assistance by default when developing Audacity Tools or its website
+and when preparing documentation, issues, or pull requests. Review AI-assisted
+work and verify the changes, technical claims, and test results before
+submitting it.
+
 ## Open an issue
 
 Search [existing issues](https://github.com/asari194617/audacity-tools/issues)
@@ -39,9 +46,11 @@ CI tests saved-project processing with the bundled native runtime.
 
 ## Submit a pull request
 
-Open a pull request against `main` and describe the change, its motivation,
-and the checks you ran. Link related issues and call out any validation
-that still needs to be done. The `Quality` CI check must pass before merge.
+Open a pull request against `main` using the
+[pull request template](.github/pull_request_template.md). Describe the
+change, its motivation, and the checks you ran. Link related issues and
+call out any remaining validation. The `Quality` CI check must pass before
+merge.
 
 ## Update the Homebrew cask for a release
 
