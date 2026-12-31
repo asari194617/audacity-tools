@@ -20,6 +20,10 @@ For saved-project undo, redo and guarded history snapshots, see
 
 ## Build on macOS
 
+These instructions apply to a checkout of `main` or matching source archives
+from CI. For published release archives, use the build instructions for that
+release, such as the [v0.6.0 build guide](https://github.com/asari194617/audacity-tools/blob/v0.6.0/docs/headless-projects.md#build-on-macos).
+
 Install Git, Go, CMake, Ninja and the Xcode command line tools. The worker
 build uses Qt Core from the official Qt 6.10.1 macOS Qt Base SDK. The
 Audacity engine downloads its additional dependencies during configuration.

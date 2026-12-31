@@ -170,9 +170,9 @@ tar -xzf audacity-tools-macos-universal.tar.gz
 Use `./audacity-cli project-licenses` to read the embedded notices.
 Substitute your executable's path in the examples below.
 
-To build from source on macOS 13 or later, follow the
-[portable build instructions](docs/headless-projects.md#build-on-macos).
-The release includes the corresponding Go, Audacity and Qt sources.
+On macOS 13 or later, use the [v0.6.0 build instructions](https://github.com/asari194617/audacity-tools/blob/v0.6.0/docs/headless-projects.md#build-on-macos)
+with the release's Go, Audacity and Qt source archives. For a checkout of
+`main`, follow the [current portable build instructions](docs/headless-projects.md#build-on-macos).
 Development builds are available from successful `main` runs in
 [GitHub Actions](https://github.com/asari194617/audacity-tools/actions/workflows/ci.yml).
 
@@ -367,7 +367,9 @@ macOS default output or an output selected by CoreAudio UID. Discover outputs
 with `audacity-cli playback-devices` and control playback with `audacity-cli
 transport`. Use [duplex sequences](docs/headless-duplex.md) to play supplied
 stimulus WAVs and capture a response after each settling interval. MCP playback
-and duplex control use `--enable-file-output`.
+and duplex control use `--enable-file-output`. Builds from current `main`
+can also [resume captures in a ledger](docs/headless-duplex.md#capture-into-a-measurement-ledger)
+and [verify a saved response](docs/headless-duplex.md#verify-a-saved-response).
 
 ## Codex and other MCP clients
 
@@ -425,6 +427,13 @@ full configurations, worker environment setup, and requests for each workflow.
 | `audacity_list_audio_outputs` | Lists available audio output devices |
 | `audacity_list_audio_inputs` | Lists available audio input devices |
 | `audacity_run_duplex` | [Plays stimuli and records per-step responses](docs/headless-duplex.md) with file output enabled |
+| `audacity_verify_duplex_capture` | [Verifies a saved response WAV](docs/headless-duplex.md#verify-a-saved-response) against its completed step on current `main` |
+| `audacity_measurement_ledger_pending` | Lists planned measurements that still need capture or review |
+| `audacity_measurement_ledger_history` | Reads the capture and review history for a planned measurement |
+| `audacity_init_measurement_ledger` | Initializes a ledger from a plan with file output enabled |
+| `audacity_add_measurement_attempt` | Adds a capture attempt with file output enabled |
+| `audacity_review_measurement_attempt` | Reviews an unreviewed capture with file output enabled |
+| `audacity_export_measurement_ledger` | Writes a new CSV summary with file output enabled |
 | `audacity_recording_status` | Inspects the current recording or monitoring state |
 | `audacity_record_audio` | Controls headless recording and monitoring with file output enabled |
 
