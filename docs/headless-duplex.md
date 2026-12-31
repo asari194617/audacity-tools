@@ -9,6 +9,11 @@ Starting a sequence activates the microphone or line input and the audio output.
 macOS microphone authorization follows the same rules as
 [headless recording](headless-recording.md).
 
+The `v0.6.0` release can run ordinary duplex sequences. The
+[ledger capture](#capture-into-a-measurement-ledger) and
+[saved response verification](#verify-a-saved-response) sections require a
+build from current `main`.
+
 Discover device UIDs with `audacity-cli record-devices` and
 `audacity-cli playback-devices`, or with `audacity_list_audio_inputs` and
 `audacity_list_audio_outputs`. Omitting a device UID selects the corresponding

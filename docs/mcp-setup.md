@@ -1,6 +1,6 @@
 # Configure the local MCP server
 
-Homebrew and the portable `v0.5.0` release include the
+The current Homebrew cask and the portable `v0.6.0` release include the
 [Audacity 4.0.2 worker](headless-projects.md). The headless tools run over
 local stdio without requiring the Audacity app or macOS Accessibility
 permission.
@@ -13,10 +13,10 @@ printf '%s\n' "$(brew --prefix)/bin/audacity-mcp"
 "$(brew --prefix)/bin/audacity-mcp" --version
 ```
 
-Expect `audacity-mcp version v0.5.0`. Use `--version --json` to verify
-`"project_runtime_bundled": true`. When migrating from `v0.4.1` or earlier,
-replace `audacity-desktop-mcp` with `audacity-mcp` and remove `serve`
-from the argument list.
+For the current cask, expect `audacity-mcp version v0.6.0`. Use
+`--version --json` to verify `"project_runtime_bundled": true`. When
+migrating from `v0.4.1` or earlier, replace `audacity-desktop-mcp` with
+`audacity-mcp` and remove `serve` from the argument list.
 For a manual installation, substitute the executable's absolute path in
 the examples below. Set `AUDACITY_PROJECT_WORKER` in the MCP environment
 only when using a separate worker.
@@ -99,6 +99,10 @@ Read the report in `result.structuredContent`.
 | `duplex.available` | Run [stepped playback and capture](headless-duplex.md) with `audacity_run_duplex` |
 | `measurement_ledger.inspect.available` | List pending points and attempt history in a [measurement ledger](measurement-ledger.md) |
 | `measurement_ledger.update.available` | Initialize a measurement ledger, add or review captures, or export a CSV summary |
+
+For read-only verification of a completed duplex step, look for
+`audacity_verify_duplex_capture` in `tools/list`. It is available on current
+`main`. See [saved response verification](headless-duplex.md#verify-a-saved-response).
 
 Unavailable operations report a machine-readable `reason` and a `setup_hint`.
 After preparing the worker runtime, the capability check runs

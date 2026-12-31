@@ -39,14 +39,15 @@ already in the ledger.
 
 ## Record an attempt
 
-[Duplex capture](headless-duplex.md#capture-into-a-measurement-ledger) can
-write directly to this ledger. Supply the existing ledger directory and
+[Write duplex captures directly to the ledger](headless-duplex.md#capture-into-a-measurement-ledger)
+with a build from current `main`. Supply the existing ledger directory and
 stable point and attempt IDs in the duplex manifest. A completed attempt
 contains the verified response WAV and the capture timing. Replay the same
 manifest to recover saved results and capture the remaining steps.
 
-To add a recording manually, capture a WAV with [headless recording](headless-recording.md) or your own
-instrument. Prepare an attempt document referring to the finished recording.
+On `v0.6.0` and later, you can add a recording manually. Capture a WAV with
+[headless recording](headless-recording.md) or your own instrument and
+prepare an attempt document referring to the finished recording.
 `captured_at` is an RFC 3339 timestamp. The tool copies the WAV into the ledger
 and returns its snapshot filename in `wav`. Relative input paths in the CLI
 are resolved from the current working directory.
@@ -167,8 +168,10 @@ With `--enable-file-output`, use these tools to write a ledger or summary.
 | `audacity_review_measurement_attempt` | `directory` and the fields from the review document |
 | `audacity_export_measurement_ledger` | `directory` and the new CSV `output` path |
 
-When filesystem roots are configured, give the ledger directory both read and
-output access to add and inspect attempts. Plan, WAV, and import files need
-read access. The summary destination needs output access. Discover availability
-under `measurement_ledger` in `audacity_capabilities`. Reduced-detail mode hides
-these tools because results include caller-supplied metadata and filenames.
+When filesystem roots are configured, allow read access to the ledger
+directory to list or inspect attempts. Also allow output access to the ledger
+directory to initialize a plan, add a capture, or record a review. Plan, WAV,
+and import files need read access. The summary destination needs output
+access. Discover availability under `measurement_ledger` in
+`audacity_capabilities`. Reduced-detail mode hides these tools because
+results include caller-supplied metadata and filenames.
